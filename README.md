@@ -98,7 +98,7 @@ breaking change to an input comes with a new major.
 
 | Workflow | What it runs | Inputs (default) |
 | --- | --- | --- |
-| [`node-ci.yml`](.github/workflows/node-ci.yml) | `check`: the package.json scripts in order, failing when `lint` auto-fixed a file. `browser`: the browser tests in the Playwright image, keeping the report of a failed run for 7 days. It skips itself after a push to the default branch, on the Version Packages branch, and on a pull request that changes only `docs-paths` | `scripts` (`format:check lint type-check test build`), `lint-fix-guard` (`true`), `timeout-minutes` (`15`), `playwright-version` (empty: no browser job), `browser-script` (`test:browser`), `docs-paths` (empty: the browser job runs on every pull request), `node-version` (`24`), `working-directory` (`.`) |
+| [`node-ci.yml`](.github/workflows/node-ci.yml) | `check`: the package.json scripts in order, failing when `lint` auto-fixed a file. `browser`: the browser tests in the Playwright image, in `browser-shards` parallel jobs, keeping the report of a failed run for 7 days. It skips itself after a push to the default branch, on the Version Packages branch, and on a pull request that changes only `docs-paths` | `scripts` (`format:check lint type-check test build`), `lint-fix-guard` (`true`), `timeout-minutes` (`15`), `playwright-version` (empty: no browser job), `browser-script` (`test:browser`), `browser-shards` (`1`; up to `10`), `docs-paths` (empty: the browser job runs on every pull request), `node-version` (`24`), `working-directory` (`.`) |
 | [`changesets-release.yml`](.github/workflows/changesets-release.yml) | changesets' Version Packages pull request, then pack and publish to npm by trusted publishing, in the `npm` environment. Starts the caller's CI on the Version Packages pull request, which needs `workflow_dispatch` | `ci-workflow` (`ci.yml`) |
 | [`pages.yml`](.github/workflows/pages.yml) | builds a site with a package.json script and deploys it to GitHub Pages | `build-script` (`build`), `artifact-path` (required), `fetch-depth` (`1`; `0` for VitePress `lastUpdated`), `node-version` (`24`), `working-directory` (`.`) |
 
@@ -116,6 +116,22 @@ jobs:
 The checks of that job are named `ci / check` and `ci / browser`, and `ci / changes` when
 `docs-paths` is set. A skipped `ci / browser` still reports, as skipped, which a required check
 counts as passing. Start the workflow by hand (`workflow_dispatch`) to run the browser tests on main.
+
+The browser tests run in the jobs `ci / browser-shard (1)` to `(n)`, `browser-shards` of them, and
+`ci / browser` passes only when every one of them passed, so it stays the one check to require. With
+more than one, each job runs `browser-script` with `--shard=<i>/<n>`, and keeps the report of a
+failed run as `browser-test-report-<i>-of-<n>`. The script must pass that argument on to
+`playwright test`, which runs its share of the tests:
+
+```json
+"test:browser": "run-s build \"test:browser:run {@}\" --",
+"test:browser:run": "playwright test"
+```
+
+npm-run-all2 puts the arguments after `--` in place of `{@}`; a script that ends in
+`playwright test`, such as `pnpm build && playwright test`, takes them as it is. A script that drops
+them, such as `run-s build test:browser:run`, runs every test in every job. Each job runs the whole
+script, its build too.
 
 `docs-paths` takes one glob per line, from the repository root, in
 [git's glob pathspec](https://git-scm.com/docs/gitglossary#Documentation/gitglossary.txt-glob)
@@ -149,8 +165,9 @@ the running workflow, so a workflow and its action never come from different ver
 ## Working on it
 
 CI runs [actionlint](https://github.com/rhysd/actionlint) (with shellcheck) on every workflow and
-calls `node-ci.yml` and the setup action on [`tests/fixtures/node-project`](tests/fixtures/node-project),
-whose scripts fail when the job is set up wrong. A broken shared workflow fails here before a tag
+calls `node-ci.yml`, with two browser shards, and the setup action on
+[`tests/fixtures/node-project`](tests/fixtures/node-project), whose scripts fail when the job is set
+up wrong. A broken shared workflow fails here before a tag
 moves.
 
 The Copier template is in five places:
